@@ -9,15 +9,39 @@ export interface AgentCoreStackProps extends StackProps {
   application: AgentCoreApplicationProps;
 }
 
+function cleanKey(value: string): string {
+  return value.trim().replace(/^['"]|['"]$/g, '').replace(/[\x00-\x1F\x7F\uFEFF]/g, '').trim();
+}
+
+function readEnvFile(filePath: string): string {
+  const raw = fs.readFileSync(filePath);
+  if (raw.length >= 2 && raw[0] === 0xff && raw[1] === 0xfe) {
+    return raw.toString('utf16le').replace(/^\uFEFF/, '');
+  }
+  if (raw.length >= 2 && raw[0] === 0xfe && raw[1] === 0xff) {
+    const swapped = Buffer.from(raw.subarray(2));
+    swapped.swap16();
+    return swapped.toString('utf16le');
+  }
+  return raw.toString('utf8').replace(/^\uFEFF/, '');
+}
+
 function readLocalGeminiApiKey(): string | undefined {
   if (process.env.GEMINI_API_KEY) {
-    return process.env.GEMINI_API_KEY;
+    const fromEnv = cleanKey(process.env.GEMINI_API_KEY);
+    if (fromEnv) return fromEnv;
   }
   const projectRoot = path.resolve(__dirname, '..', '..', '..');
-  for (const rel of ['.env.local', '.env', path.join('app', 'agent', '.env.local'), path.join('app', 'agent', '.env')]) {
+  for (const rel of [
+    path.join('agentcore', '.env.local'),
+    '.env.local',
+    '.env',
+    path.join('app', 'agent', '.env.local'),
+    path.join('app', 'agent', '.env'),
+  ]) {
     const filePath = path.join(projectRoot, rel);
     if (!fs.existsSync(filePath)) continue;
-    const lines = fs.readFileSync(filePath, 'utf8').split(/\r?\n/);
+    const lines = readEnvFile(filePath).split(/\r?\n/);
     for (const raw of lines) {
       const line = raw.trim();
       if (!line || line.startsWith('#')) continue;
@@ -25,7 +49,7 @@ function readLocalGeminiApiKey(): string | undefined {
       if (idx === -1) continue;
       const key = line.slice(0, idx).trim();
       if (key === 'GEMINI_API_KEY') {
-        const val = line.slice(idx + 1).trim().replace(/^['"]|['"]$/g, '');
+        const val = cleanKey(line.slice(idx + 1));
         if (val) return val;
       }
     }
